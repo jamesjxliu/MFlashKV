@@ -1,12 +1,32 @@
 #include "kernel_operator.h"
-#include "shmem.h"
-#include "gm2gm/engine/shmemi_device_udma.h"
 #include "mflashkv/ascend.hpp"
 #include "udma.hpp"
 #include "queue_protocol.hpp"
 #include <cerrno>
 
 namespace mflashkv::ascend {
+
+__aicore__ inline void flush_line(GM_ADDR addr) {
+    AscendC::GlobalTensor<uint8_t> tensor;
+    tensor.SetGlobalBuffer(addr);
+    __asm__ __volatile__("" ::: "memory");
+    AscendC::DataCacheCleanAndInvalid<uint8_t, AscendC::CacheLine::SINGLE_CACHE_LINE,
+        AscendC::DcciDst::CACHELINE_OUT>(tensor);
+    __asm__ __volatile__("" ::: "memory");
+}
+__aicore__ inline void flush_range(GM_ADDR addr, uint64_t last) {
+    auto begin = reinterpret_cast<uint64_t>(addr) & ~uint64_t(63);
+    auto end = (reinterpret_cast<uint64_t>(addr) + last) & ~uint64_t(63);
+    for (auto p = begin; p <= end; p += 64) flush_line(reinterpret_cast<GM_ADDR>(p));
+}
+__aicore__ inline void flush_all() {
+    AscendC::GlobalTensor<uint8_t> tensor;
+    __asm__ __volatile__("" ::: "memory");
+    AscendC::DataCacheCleanAndInvalid<uint8_t, AscendC::CacheLine::ENTIRE_DATA_CACHE,
+        AscendC::DcciDst::CACHELINE_OUT>(tensor);
+    __asm__ __volatile__("" ::: "memory");
+}
+
 // One AIV owns the dedicated HCCP jetty from publication through retirement.
 class UdmaTransfers {
     __gm__ UdmaEndpoint& endpoint_;
@@ -36,13 +56,13 @@ class UdmaTransfers {
     __aicore__ bool submit_and_wait(uint32_t head) {
         auto& q = endpoint_.queue;
         q.head = head;
-        dcci_cacheline((GM_ADDR)&q.head);
+        flush_line((GM_ADDR)&q.head);
         st_dev(head, (__gm__ uint32_t*)q.sqdb, 0);
 
         const uint32_t tail = q.tail;
         auto* cqe = (__gm__ volatile uint32_t*)(q.cq + (tail % q.cq_depth) * 64);
         for (unsigned retry = 0; retry < 1000000; ++retry) {
-            dcci_cacheline((GM_ADDR)cqe);
+            flush_line((GM_ADDR)cqe);
             const uint32_t word = cqe[0];
             if (((word >> 2) & 1) == ((tail / q.cq_depth) & 1))
                 continue;
@@ -50,7 +70,7 @@ class UdmaTransfers {
                 return false;
             q.tail = tail + 1;
             st_dev(q.tail & 0xffffff, (__gm__ uint32_t*)q.cqdb, 0);
-            dcci_cacheline((GM_ADDR)&q.tail);
+            flush_line((GM_ADDR)&q.tail);
             return true;
         }
         return false;
@@ -61,13 +81,13 @@ class UdmaTransfers {
         const uint32_t head = endpoint_.queue.head;
         prepare(head, write, region, offset, local, bytes, control_flags);
         // The SDK range includes the cache line containing addr + length.
-        dcci_cachelines((GM_ADDR)local, bytes - 1);
+        flush_range((GM_ADDR)local, bytes - 1);
         const auto& q = endpoint_.queue;
-        dcci_cacheline((GM_ADDR)(q.sq + (head % q.sq_depth) * 64));
+        flush_line((GM_ADDR)(q.sq + (head % q.sq_depth) * 64));
         if (!submit_and_wait(head + 1))
             return false;
         if (!write)
-            dcci_cachelines((GM_ADDR)local, bytes - 1);
+            flush_range((GM_ADDR)local, bytes - 1);
         return true;
     }
 
@@ -90,10 +110,10 @@ class UdmaTransfers {
         }
         // Clean this AIV's WQEs and destination lines before DMA, then discard
         // cached data after completion. The pages may span separate allocations.
-        dcci_entire_cache();
+        flush_all();
         if (!submit_and_wait(head + n))
             return false;
-        dcci_entire_cache();
+        flush_all();
         return true;
     }
     __aicore__ bool write_sq(unsigned tail, __gm__ nvme::Command* src, unsigned n) {

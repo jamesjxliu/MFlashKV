@@ -1,6 +1,5 @@
 #include "mflashkv/ascend.hpp"
 #include "udma.hpp"
-#include "host_device/shmemi_host_device_constant.h"
 #include <hccp_ctx.h>
 #include <hccp_async_ctx.h>
 #include <hccp_async.h>
@@ -112,16 +111,16 @@ int open_npu(Connection& c, unsigned physical_device, const HccpDevEidInfo& sour
         return -EIO;
 
     CqInfoT cq{};
-    cq.in.depth = shm::UDMA_CQ_DEPTH_DEFAULT;
+    cq.in.depth = 32768;
     cq.in.ub.mode = JFC_MODE_USER_CTL_NORMAL;
     if (RaCtxCqCreate(c.ra, &cq, &c.npu_cq))
         return -EIO;
     QpCreateAttr qp{};
     qp.scqHandle = qp.rcqHandle = qp.srqHandle = c.npu_cq;
-    qp.rqDepth = shm::UDMA_RQ_DEPTH_DEFAULT;
+    qp.rqDepth = 256;
     // A full NVMe wave uses at most depth - 1 one-block payload WQEs.
-    static_assert(shm::UDMA_SQ_DEPTH_DEFAULT >= depth);
-    qp.sqDepth = shm::UDMA_SQ_DEPTH_DEFAULT;
+    static_assert(8192 >= depth);
+    qp.sqDepth = 8192;
     qp.transportMode = CONN_RM;
     qp.ub.mode = JETTY_MODE_USER_CTL_NORMAL;
     qp.ub.flag.bs.shareJfr = 1;
@@ -138,7 +137,7 @@ int open_npu(Connection& c, unsigned physical_device, const HccpDevEidInfo& sour
     queue.sqdb = info.ub.dbAddr;
     queue.cqdb = cq.out.swdbAddr;
     // HCCP sizes the SQ in work requests; its producer index counts 64-byte basic blocks.
-    queue.sq_depth = qp.sqDepth * shm::UDMA_MAX_SQE_BB_NUM;
+    queue.sq_depth = qp.sqDepth * 4;
     queue.cq_depth = cq.in.depth;
     return 0;
 }

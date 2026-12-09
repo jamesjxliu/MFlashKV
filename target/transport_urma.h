@@ -4,6 +4,38 @@ static char *urma_eid;
 module_param(urma_eid,charp,0400);
 MODULE_PARM_DESC(urma_eid,"EID of the UDMA device named by hca; all QIDs share this device");
 
+static char *queue_hcas[MFLASHKV_QPS],*queue_eids[MFLASHKV_QPS];
+static unsigned int nqueue_hcas,nqueue_eids;
+module_param_array(queue_hcas,charp,&nqueue_hcas,0400);
+module_param_array(queue_eids,charp,&nqueue_eids,0400);
+MODULE_PARM_DESC(queue_hcas,"Optional UDMA HCA per QID, exactly queue_count entries; requires queue_eids");
+MODULE_PARM_DESC(queue_eids,"Optional UDMA EID per QID, exactly queue_count entries; requires queue_hcas");
+
+static int urma_validate_routes(void)
+{
+    union ubcore_eid eid;
+    unsigned int i;
+    if(nqueue_hcas || nqueue_eids) {
+        if(nqueue_hcas!=queue_count || nqueue_eids!=queue_count) {
+            pr_err("mflashkv_target: queue_hcas/queue_eids must both match queue_count=%u\n",queue_count);
+            return -EINVAL;
+        }
+        for(i=0;i<queue_count;i++) {
+            if(!queue_hcas[i] || !*queue_hcas[i] || strlen(queue_hcas[i])>=64 ||
+               !queue_eids[i] || !in6_pton(queue_eids[i],-1,eid.raw,-1,NULL)) {
+                pr_err("mflashkv_target: invalid URMA route for QID=%u\n",i+1);
+                return -EINVAL;
+            }
+        }
+        return 0;
+    }
+    if(!urma_eid || !in6_pton(urma_eid,-1,eid.raw,-1,NULL)) {
+        pr_err("mflashkv_target: missing or invalid urma_eid\n");
+        return -EINVAL;
+    }
+    return 0;
+}
+
 static u32 target_state(struct kt_target *t)
 {
     return t->state;
@@ -53,7 +85,9 @@ static int transport_prepare(struct kt_target *t,const char *target_hca)
     unsigned int i;
     int ret,eid_index;
     void *db;
-    if(!urma_eid || !in6_pton(urma_eid,-1,eid.raw,-1,NULL))return -EINVAL;
+    const char *target_eid=nqueue_eids?queue_eids[t->ep.qid-1]:urma_eid;
+    if(nqueue_hcas)target_hca=queue_hcas[t->ep.qid-1];
+    if(!target_eid || !in6_pton(target_eid,-1,eid.raw,-1,NULL))return -EINVAL;
     t->ubdev=ubcore_get_device_by_eid(&eid,UBCORE_TRANSPORT_UB);
     if(!t->ubdev)return -ENODEV;
     if(strcmp(t->ubdev->dev_name,target_hca))return -ENODEV;
