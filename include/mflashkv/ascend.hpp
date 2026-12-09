@@ -25,9 +25,9 @@ struct IoLink {
     IoLink& operator=(const IoLink&) = delete;
 };
 
-// The caller initializes ACLSHMEM and selects the corresponding ACL device.
-// Each link borrows link_storage_bytes() bytes of 64-byte-aligned symmetric
-// HBM until close_link succeeds. Payload pages also come from symmetric HBM.
+// The caller initializes the transport and selects the corresponding ACL device.
+// Each link borrows link_storage_bytes() bytes of 4KiB-aligned registered
+// HBM until close_link succeeds. The caller registers HBM payload storage through its HCOMM endpoint.
 // The target and CPU URMA device must be on this host. Calls return 0 / -errno.
 size_t link_storage_bytes();
 [[nodiscard]] int open_link(const LinkOptions&, const mflashkv_urma_endpoint&,
@@ -36,7 +36,7 @@ size_t link_storage_bytes();
 // -EIO from close_link retains CPU URMA resources for a retry. If open_link
 // fails with link.connection set, use close_link to finish cleanup.
 // kProcessExitRequired from open_link or close_link means HCCP teardown failed.
-// Keep symmetric HBM and the target registrations alive until process exit.
+// Keep registered HBM and the target registrations alive until process exit.
 inline constexpr int kProcessExitRequired = -EOWNERDEAD;
 [[nodiscard]] int close_link(IoLink*);
 

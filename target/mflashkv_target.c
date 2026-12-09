@@ -552,10 +552,7 @@ static int __init target_init(void)
     unsigned int i,j;
 #ifdef MFLASHKV_TARGET_URMA
     if(hbm || nssd_hcas)return -EOPNOTSUPP;
-    {
-        union ubcore_eid eid;
-        if(!urma_eid || !in6_pton(urma_eid,-1,eid.raw,-1,NULL))return -EINVAL;
-    }
+    ret=urma_validate_routes();if(ret)return ret;
 #else
     if(gid_index<0 || gid_index>255)return -EINVAL;
 #endif

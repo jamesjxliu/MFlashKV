@@ -43,7 +43,7 @@ For GPU-backed queues and slots, build with `make target-hbm` and add `hbm=1` wh
 
 ## Ascend / URMA
 
-Build against the UBCORE and UDMA headers and symbols from the running kernel. Configure `hca=UDMA_DEVICE urma_eid=EID`. Each queue uses the same CPU device and EID. This backend accepts DRAM allocations and rejects `hbm=1` and per-SSD `ssd_hcas`.
+Build against the UBCORE and UDMA headers and symbols from the running kernel. Configure `hca=UDMA_DEVICE urma_eid=EID`. By default, each queue uses the same CPU device and EID. To route different QIDs through different CPU HCAs, set both `queue_hcas=HCA1,HCA2,...` and `queue_eids=EID1,EID2,...`. Each list must contain exactly `queue_count` entries; entry zero configures QID 1. Invalid counts, HCA lengths or EID syntax are rejected before controller takeover. These optional lists override `hca`/`urma_eid` per queue without changing the endpoint ABI. Choose routes from the actual CPU/NPU connectivity; one CPU HCA need not reach every NPU. This backend accepts DRAM allocations and rejects `hbm=1` and per-SSD `ssd_hcas`.
 
 Export each QID to a new file with `target/target_ctl prepare-urma INDEX QID endpoint.bin`. The endpoint carries NVMe geometry, SSD DMA addresses and a UDMA segment EID, extent, token ID and token value. If the file write fails after the queue is prepared, stop and reinitialize the target before preparing that QID again. [URMA endpoint format](../include/mflashkv/urma_uapi.h)
 
